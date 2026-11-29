@@ -49,6 +49,8 @@ Edits persist in SQLite (`edits.db`, keyed by content hash), optionally mirrored
 
 **Roll-scoped edit fork**: a photo in more than one Roll has one edit, unless a per-frame fork gives it its own edit for one Roll. A fork is the content hash suffixed `#roll:<id>` (`roll_edit_hash`), like a half-frame's `#N`. Triage marks and legacy-hash migration strip the suffix (`unforked_hash`), because they belong to the physical scan.
 
+**Virtual copies** (`services/assets/virtual_copies.py`): a copy is its source's hash suffixed `#copy:<n>`, listed in a global store by source hash and added to the asset list at discovery, before roll forks. It has its own edit, history and mark, shares its path, and so skips path fallbacks and sidecars like a fork does.
+
 **Film edge print** (`services/film_edge/`): a stock's own marks, DX number and respool source (`prints_as`) are the `edge` object in `gear/film_stocks.json`, and each entry names its `source`. The `edge-print-from-photo` skill adds a stock from a photo of the film.
 
 ### negpy_core (Rust)

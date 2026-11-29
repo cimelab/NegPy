@@ -119,7 +119,7 @@ from negpy.domain.models import (
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
-from negpy.services.assets import rolls
+from negpy.services.assets import rolls, virtual_copies
 from negpy.services.assets.rehome import (
     folder_roll_missing,
     gone_member_paths,
@@ -569,6 +569,12 @@ def _reverted_tool_config(tool: ToolMode, current: WorkspaceConfig, entry: Works
         return current
     proc = replace(current.process, analysis_rect=entry.process.analysis_rect)
     return replace(current, process=replace(proc, **invalidate_local_bounds(proc)))
+
+
+def _half_edit_hashes(repo: Any, half: str) -> List[str]:
+    """Every saved edit of one half: its own, its roll forks, its virtual copies and their forks."""
+    own = [half, *(virtual_copies.copy_hash(half, n) for n in virtual_copies.copies_of(repo, half))]
+    return [h for o in own for h in (o, *rolls.forked_edit_hashes(repo, o))]
 
 
 class AppController(QObject):
@@ -2636,7 +2642,7 @@ class AppController(QObject):
         rows = [
             (half, h, saved)
             for half in (1, 2)
-            for h in (half_hash(file_hash, half), *rolls.forked_edit_hashes(self.session.repo, half_hash(file_hash, half)))
+            for h in _half_edit_hashes(self.session.repo, half_hash(file_hash, half))
             if (saved := self.session.repo.load_file_settings(h)) is not None
         ]
         if not rows:
@@ -2898,6 +2904,7 @@ class AppController(QObject):
         remember_split_scans(self.session.repo, {base_hash(a["hash"]) for a in valid_assets if a.get("half")})
         self._background_baseline_timer.start()
         self._mark_diptychs(valid_assets)
+        valid_assets[:] = virtual_copies.with_copies(self.session.repo, valid_assets)
         self._apply_roll_forks(valid_assets)
         promote_sidecars(self.session.repo, valid_assets)
         self._active_diptych_memo = ("", None)
@@ -7561,14 +7568,17 @@ class AppController(QObject):
                 errors.append(error)
                 logger.warning("Move to Trash could not move the sidecar %s: %s", sidecar, error)
             trashed.append(i)
+        moved = len(trashed)
+        gone = {self.state.uploaded_files[i]["path"] for i in trashed}
+        trashed += [i for i, f in enumerate(self.state.uploaded_files) if virtual_copies.is_copy(f) and f.get("path") in gone]
         self.session.remove_files(trashed)
         if errors:
             message = tr("{value} could not go to the Trash: {value1}", value=count_of(len(errors), "file"), value1=errors[0])
             if trashed:
-                message = tr("Moved {value} to the Trash, {message}", value=count_of(len(trashed), "frame"), message=message)
+                message = tr("Moved {value} to the Trash, {message}", value=count_of(moved, "frame"), message=message)
             self.set_status(message, 8000, kind="warning")
         else:
-            self.set_status(tr("Moved {value} to the Trash", value=count_of(len(trashed), "frame")), 4000)
+            self.set_status(tr("Moved {value} to the Trash", value=count_of(moved, "frame")), 4000)
 
     def request_frame_merge(self, paths: list[str], trash: bool) -> None:
         """With *trash*, the sources go to the Trash once the edit has moved. Paths, not indices:
@@ -8086,6 +8096,60 @@ class AppController(QObject):
         if forked_hash == self.state.current_file_hash:
             self._reselect_active_frame()
         self.set_status(tr("Reverted to this roll's shared edit"), 3000)
+
+    def virtual_copy_targets(self) -> List[int]:
+        """The selected frames, or the active one, that can take a virtual copy. A stitch or HDR
+        merge cannot: its membership is stored per file path, which a copy shares."""
+        files = self.state.uploaded_files
+        picked = self.state.selected_indices or [self.state.selected_file_idx]
+        return [
+            i
+            for i in picked
+            if 0 <= i < len(files) and files[i].get("hash") and files[i].get("path") and composite_kind(files[i]) not in ("stitch", "hdr")
+        ]
+
+    def request_virtual_copy(self) -> None:
+        """Add a virtual copy of each target frame, seeded from its edit as it stands now, and open the last one."""
+        targets = self.virtual_copy_targets()
+        if not targets:
+            self.set_status(tr("Stitches and HDR merges cannot have a virtual copy"), 4000, kind="warning")
+            return
+        repo = self.session.repo
+        self.session.end_frame_previews()
+        self.session.save_active_edit()
+        files = self.state.uploaded_files
+        made: List[Dict] = []
+        for i in targets:
+            asset = files[i]
+            live = asset["hash"] == self.state.current_file_hash
+            seed = self.state.config if live else self.session.config_for_asset(asset)
+            from_hash = virtual_copies.source_hash(rolls.unforked_hash(asset["hash"]))
+            number = virtual_copies.add_copy(repo, from_hash)
+            copy = virtual_copies.make_copy_asset(asset, from_hash, number)
+            repo.save_file_settings(copy["hash"], seed, file_path=asset["path"])
+            made.append(copy)
+            self.session.add_virtual_copy(copy, asset)
+        self.session.files_changed.emit()
+        self.session.select_file(len(files) - 1)
+        self.set_status(tr("Created {value}", value=count_of(len(made), "virtual copy", "virtual copies")), 3000)
+
+    def request_remove_virtual_copies(self, indices: List[int]) -> None:
+        """Remove the virtual copies at *indices* with their edits and marks. The scan and its other frames stay."""
+        files = self.state.uploaded_files
+        drop = [i for i in indices if 0 <= i < len(files) and virtual_copies.is_copy(files[i])]
+        if not drop:
+            return
+        repo = self.session.repo
+        gone = [files[i] for i in drop]
+        self.session.remove_files(drop)
+        for a in gone:
+            own = rolls.unforked_hash(a["hash"])
+            virtual_copies.remove_copy(repo, virtual_copies.source_hash(own), virtual_copies.copy_number(own))
+            for h in (own, *rolls.forked_edit_hashes(repo, own)):
+                repo.delete_file_settings(h)
+            repo.save_file_mark(own, None)
+        self.session.files_changed.emit()
+        self.set_status(tr("Removed {value}", value=count_of(len(gone), "virtual copy", "virtual copies")), 3000)
 
     def roll_removal(self, indices: List[int]) -> List[int]:
         """Every loaded frame that goes when the frames at *indices* leave the roll: a
@@ -10140,14 +10204,14 @@ class AppController(QObject):
 
     def _write_edit_sidecars(self, files: list[dict]) -> tuple[int, int, int]:
         """Write a .negpy edit sidecar next to each source. Returns (written, failed, skipped), so a
-        read-only folder is no silent success. A composite or a roll fork is skipped: the sidecar
-        beside its path belongs to the shared frame."""
+        read-only folder is no silent success. A composite, a roll fork or a virtual copy is skipped:
+        the sidecar beside its path belongs to the shared frame."""
         repo = self.session.repo
         written = 0
         failed = 0
         skipped = 0
         for f in files:
-            if f.get("hdr_paths") or f.get("stitch_paths") or "#roll:" in f["hash"]:
+            if f.get("hdr_paths") or f.get("stitch_paths") or "#roll:" in f["hash"] or virtual_copies.is_copy(f):
                 skipped += 1
                 continue
             half = int(f.get("half") or 0)
@@ -10174,7 +10238,7 @@ class AppController(QObject):
         if failed:
             parts.append(tr("{value} failed", value=failed))
         if skipped:
-            parts.append(tr("{value} composite or forked skipped", value=skipped))
+            parts.append(tr("{value} composite, forked or copy skipped", value=skipped))
         self.set_status(", ".join(parts), 6000 if failed else 4000)
 
     def _baked_exposure_config(self, params: WorkspaceConfig, meters: Dict[str, Any]) -> Optional[WorkspaceConfig]:

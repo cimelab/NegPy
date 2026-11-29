@@ -125,6 +125,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Ctrl + C` | Copy settings |
 | `Ctrl + Shift + C` | Copy settings (with bounds) |
 | `Ctrl + V` | Paste settings |
+| `Ctrl + '` | Create a virtual copy of the selected frames |
 | `Ctrl + ,` | Open Preferences |
 | `Ctrl + Shift + S` | Save the current edit as a named work print |
 | `Ctrl + Z` | Undo |

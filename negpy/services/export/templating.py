@@ -118,6 +118,7 @@ def render_export_filename(
     half: int = 0,
     metadata: Optional[MetadataConfig] = None,
     composite: str = "",
+    copy: int = 0,
 ) -> str:
     """
     Renders the export filename using Jinja2 templates.
@@ -138,7 +139,8 @@ def render_export_filename(
     - developer / dilution / push_pull / development_time / development_temperature / scanning / exposure
 
     ``composite`` suffixes the original name (e.g. "HDR"), so a merged frame does not
-    write over the export of the source file it is named after.
+    write over the export of the source file it is named after. ``copy`` suffixes a virtual
+    copy's number (e.g. "Copy2") for the same reason.
     """
     original_name = os.path.splitext(os.path.basename(original_path))[0]
     if half:
@@ -148,6 +150,8 @@ def render_export_filename(
         # A composite is built from source files that can also be exported on their own, so it
         # needs its own name for the same reason a half does.
         original_name = f"{original_name}-{composite}"
+    if copy:
+        original_name = f"{original_name}-Copy{copy}"
 
     # A null-byte placeholder protects original_name from the cleanup regex. Null bytes
     # cannot appear in filesystem paths, so a collision is impossible.

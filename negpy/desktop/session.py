@@ -62,6 +62,7 @@ from negpy.services.assets.flatfield import FlatFieldProfiles
 from negpy.services.assets import rolls
 from negpy.services.assets import semantic_model
 from negpy.services.assets.rolls import unforked_hash
+from negpy.services.assets.virtual_copies import is_copy
 from negpy.services.assets.migrations.roll_fields import with_frame_seed
 from negpy.services.assets.search import facts_for, match, parse_query
 from negpy.services.assets.sidecar import load_or_promote, read_sidecar
@@ -1609,7 +1610,7 @@ class DesktopSessionManager(QObject):
             asset["path"],
             half=int(asset.get("half") or 0),
             composite=bool(asset.get("hdr_paths") or asset.get("stitch_paths")),
-            forked="#roll:" in asset["hash"],
+            forked="#roll:" in asset["hash"] or is_copy(asset),
         )
         if saved_config is not None:
             # A saved edit keeps its own process mode and shadow lift, which are the user's
@@ -1664,7 +1665,7 @@ class DesktopSessionManager(QObject):
             asset["path"],
             half=int(asset.get("half") or 0),
             composite=bool(asset.get("hdr_paths") or asset.get("stitch_paths")),
-            forked="#roll:" in asset["hash"],
+            forked="#roll:" in asset["hash"] or is_copy(asset),
         )
         return str(saved.process.process_mode) if saved is not None else ""
 
@@ -2760,8 +2761,10 @@ class DesktopSessionManager(QObject):
                     (
                         i
                         for i, existing in enumerate(self.state.uploaded_files)
-                        # half-frame assets share a path, so match per half
-                        if existing["path"] == info["path"] and existing.get("half") == info.get("half")
+                        # half-frames and virtual copies share a path, so match per half and copy
+                        if existing["path"] == info["path"]
+                        and existing.get("half") == info.get("half")
+                        and existing.get("copy") == info.get("copy")
                     ),
                     None,
                 )
@@ -2992,6 +2995,13 @@ class DesktopSessionManager(QObject):
         Removes all currently selected files from the session.
         """
         self.remove_files(self.state.selected_indices)
+
+    def add_virtual_copy(self, copy: Dict[str, Any], source: Dict[str, Any]) -> None:
+        """Append a virtual copy made from *source*; it shows *source*'s thumbnail until its own renders."""
+        self.state.uploaded_files.append(copy)
+        self._carry_thumbnail(source, copy)
+        self.asset_model.refresh()
+        self._persist_session()
 
     def remove_files(self, indices: List[int]) -> None:
         """Removes the files at *indices* from the session."""

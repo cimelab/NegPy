@@ -335,6 +335,8 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "load_sidecar": ShortcutEntry("", tr("Load this frame's edit from a sidecar…"), tr("Actions")),
     "show_in_folder": ShortcutEntry("", tr("Show the frame's file in its folder"), tr("Actions")),
     "move_to_trash": ShortcutEntry("", tr("Move the selected frames' files to the Trash…"), tr("Actions")),
+    "virtual_copy": ShortcutEntry("Ctrl+'", tr("Create a virtual copy of the selected frames"), tr("Actions")),
+    "remove_virtual_copy": ShortcutEntry("", tr("Remove the selected virtual copies…"), tr("Actions")),
     "apply_tab": ShortcutEntry("", tr("Apply this tab to the roll…"), tr("Actions")),
     "toggle_tab_cards": ShortcutEntry("", tr("Expand or collapse this tab's cards"), tr("Actions")),
     "roll_batch_analysis": ShortcutEntry("", tr("Roll Analysis (measure the roll's baseline)"), tr("Actions")),

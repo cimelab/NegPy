@@ -28,6 +28,7 @@ from PyQt6.QtGui import (
     QAction,
     QActionGroup,
     QColor,
+    QPolygon,
     QIcon,
     QImage,
     QKeySequence,
@@ -99,7 +100,14 @@ from negpy.desktop.view.styles.templates import (
 from negpy.desktop.view.styles.theme import THEME, scene_color
 from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog, open_paste_dialog, open_sync_bounds_dialog
 from negpy.desktop.view.sidecar_action import LABEL as SIDECAR_LABEL, load_edit_from_sidecar
-from negpy.desktop.view.file_actions import SHOW_LABEL, TRASH_LABEL, move_selected_to_trash, show_current_in_folder
+from negpy.desktop.view.file_actions import (
+    SHOW_LABEL,
+    TRASH_LABEL,
+    move_selected_to_trash,
+    remove_selected_virtual_copies,
+    show_current_in_folder,
+)
+from negpy.services.assets.virtual_copies import is_copy
 from negpy.desktop.view.widgets.rgb_triplet_dialog import open_triplet_dialog
 from negpy.desktop.view.widgets.roll_settings_dialog import RollSettingsDialog
 from negpy.services.assets import rolls
@@ -273,8 +281,8 @@ class _ThumbnailDelegate(QStyledItemDelegate):
         self._own_icon.paint(painter, QRect(cx - 6, cy - 6, 12, 12))
 
     def _draw_composite_badge(self, painter: QPainter, img_rect: QRect, kind: str, half: int, split_axis: str = "x") -> None:
-        """Bottom-left mark: this frame was assembled from more than one file, or a Blend or
-        Single Exposure capture shot it.
+        """Bottom-left mark: this frame was assembled from more than one file, is a virtual copy,
+        or a Blend or Single Exposure capture shot it.
 
         One glyph per kind, so a merge is told from a stitch without opening the menu.
         The chip carries a faint ring because a flat dark disc vanishes on a dense frame."""
@@ -318,6 +326,12 @@ class _ThumbnailDelegate(QStyledItemDelegate):
             painter.drawRect(QRect(cx - 6, cy - 4, 12, 8))
             panes = self._half_badge_panes(cx, cy, split_axis)
             painter.fillRect(panes[0] if half == 1 else panes[1], self._COMPOSITE_GLYPH)
+        elif kind == "copy":  # a page with a turned corner: a virtual copy of the scan
+            page = QPolygon(
+                [QPoint(cx - 4, cy - 6), QPoint(cx + 2, cy - 6), QPoint(cx + 5, cy - 3), QPoint(cx + 5, cy + 6), QPoint(cx - 4, cy + 6)]
+            )
+            painter.drawPolygon(page)
+            painter.drawPolyline(QPolygon([QPoint(cx + 2, cy - 6), QPoint(cx + 2, cy - 3), QPoint(cx + 5, cy - 3)]))
         elif kind == "diptych":  # the same split frame with both halves filled
             painter.drawRect(QRect(cx - 6, cy - 4, 12, 8))
             for pane in self._half_badge_panes(cx, cy, split_axis):
@@ -355,7 +369,7 @@ class _ThumbnailDelegate(QStyledItemDelegate):
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         file_info = index.data(Qt.ItemDataRole.UserRole) or {}
         failed = bool(file_info.get("decode_failed"))
-        kind = composite_kind(file_info) or file_info.get("capture", "")
+        kind = composite_kind(file_info) or ("copy" if is_copy(file_info) else file_info.get("capture", ""))
 
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         if icon is None or icon.isNull():
@@ -2633,6 +2647,14 @@ class FileBrowser(QWidget):
             no_scenes = menu.addMenu(tr("Scene"))
             no_scenes.setEnabled(False)
             no_scenes.menuAction().setToolTip(SCENES_NEED_A_ROLL)
+        menu.addSeparator()
+        make_copy = menu.addAction(label_with_shortcut(tr("Create Virtual Copies") if multi else tr("Create Virtual Copy"), "virtual_copy"))
+        make_copy.triggered.connect(lambda: self.controller.request_virtual_copy())
+        make_copy.setEnabled(bool(self.controller.virtual_copy_targets()))
+        if any(is_copy(state.uploaded_files[i]) for i in targets):
+            menu.addAction(label_with_shortcut(tr("Remove Virtual Copy…"), "remove_virtual_copy")).triggered.connect(
+                lambda: remove_selected_virtual_copies(self, self.controller)
+            )
         menu.addSeparator()
         if not on_selection:
             menu.addAction(label_with_shortcut(SHOW_LABEL, "show_in_folder")).triggered.connect(

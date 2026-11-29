@@ -378,6 +378,33 @@ def confirm_move_to_trash(parent, count: int) -> bool:
     )
 
 
+def confirm_remove_virtual_copies(parent, count: int) -> bool:
+    """Ask before virtual copies and their edits are deleted."""
+    text = (
+        tr("Remove the {value}?", value=count_of(count, tr("selected virtual copy"), tr("selected virtual copies")))
+        if count > 1
+        else tr("Remove this virtual copy?")
+    )
+    return confirm_action(
+        parent,
+        tr("Virtual Copy"),
+        text,
+        tr("Remove"),
+        tr("The edit of each copy is deleted. The scan and its other frames stay."),
+    )
+
+
+def warn_trash_virtual_copy(parent) -> None:
+    """A virtual copy has no file of its own, so a selection that mixes copies and files does not go to the Trash."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setWindowTitle(tr("Move to Trash"))
+    box.setText(tr("A virtual copy has no file of its own to move to the Trash."))
+    box.setInformativeText(tr("Select only virtual copies to remove them, or only other frames to move their files to the Trash."))
+    box.setStandardButtons(QMessageBox.StandardButton.Close)
+    box.exec()
+
+
 def warn_trash_composite(parent) -> None:
     """A frame made from several files, or one file split in two, does not go to the Trash."""
     box = QMessageBox(parent)

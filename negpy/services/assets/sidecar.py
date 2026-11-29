@@ -6,6 +6,7 @@ from typing import List, Optional
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.normalization import BOUNDS_VERSION
 from negpy.kernel.system.logging import get_logger
+from negpy.services.assets.virtual_copies import is_copy
 from negpy.kernel.system.paths import apply_umask_mode, replace_file, safe_unlink
 
 logger = get_logger(__name__)
@@ -78,7 +79,8 @@ def load_or_promote(
       match hands the composite that frame's whole edit — its rotation, its film process
       — and `rehome_file_settings` then *moves* the row, so the source frame loses its
       own edit. That is how a merge of five slides opened rotated and in the wrong mode.
-    - a **roll-forked edit**, which shares its path with the roll's shared edit. A path
+    - a **roll-forked edit** or a **virtual copy** (callers pass both as *forked*), which
+      shares its path with the shared edit. A path
       match would hand the fork the shared edit, and rehoming it would delete the shared
       row out from under every other roll still using it.
 
@@ -119,5 +121,5 @@ def promote_sidecars(repo, assets: List[dict]) -> None:
             a["path"],
             half=int(a.get("half") or 0),
             composite=bool(a.get("hdr_paths") or a.get("stitch_paths")),
-            forked="#roll:" in a["hash"],
+            forked="#roll:" in a["hash"] or is_copy(a),
         )

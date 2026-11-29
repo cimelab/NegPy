@@ -4,7 +4,13 @@ from negpy.kernel.system.i18n import tr
 
 from negpy.desktop.file_manager import show_in_folder
 from negpy.desktop.session import composite_kind
-from negpy.desktop.view.confirm import confirm_move_to_trash, warn_trash_composite
+from negpy.desktop.view.confirm import (
+    confirm_move_to_trash,
+    confirm_remove_virtual_copies,
+    warn_trash_composite,
+    warn_trash_virtual_copy,
+)
+from negpy.services.assets.virtual_copies import is_copy
 
 TRASH_LABEL = tr("Move to Trash…")
 SHOW_LABEL = tr("Show in Folder")
@@ -15,16 +21,32 @@ def _targets(state) -> list[int]:
 
 
 def move_selected_to_trash(parent, controller) -> None:
-    """Every frame in the selection must be a plain file: one composite blocks the whole action."""
+    """Every frame in the selection must be a plain file: one composite blocks the whole action.
+    A selection of only virtual copies removes them instead."""
     state = controller.session.state
     targets = _targets(state)
     if not targets:
+        return
+    copies = [i for i in targets if is_copy(state.uploaded_files[i])]
+    if copies and len(copies) == len(targets):
+        remove_selected_virtual_copies(parent, controller)
+        return
+    if copies:
+        warn_trash_virtual_copy(parent)
         return
     if any(composite_kind(state.uploaded_files[i]) for i in targets):
         warn_trash_composite(parent)
         return
     if confirm_move_to_trash(parent, len(targets)):
         controller.move_frames_to_trash(targets)
+
+
+def remove_selected_virtual_copies(parent, controller) -> None:
+    """The virtual copies in the selection go, after a confirmation; other frames stay."""
+    state = controller.session.state
+    copies = [i for i in _targets(state) if is_copy(state.uploaded_files[i])]
+    if copies and confirm_remove_virtual_copies(parent, len(copies)):
+        controller.request_remove_virtual_copies(copies)
 
 
 def show_current_in_folder(controller) -> None:

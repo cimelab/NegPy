@@ -251,6 +251,7 @@ def resolve_export_naming(task: ExportTask) -> tuple[str, str, str]:
         half=int(task.file_info.get("half") or 0),
         metadata=task.metadata_config,
         composite="DIPTYCH" if task.diptych else ("HDR" if frames else ""),
+        copy=int(task.file_info.get("copy") or 0),
     )
     return out_dir, filename, ext
 
